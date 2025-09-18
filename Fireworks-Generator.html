@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fireworks Generator</title>
+    <style>
+        /* Basic styles to make the canvas fill the screen */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Inter', sans-serif;
+            color: white;
+        }
+        canvas {
+            display: block;
+        }
+        /* Style for the instruction text */
+        #instructions {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            font-size: 1.2rem;
+            color: rgba(255, 255, 255, 0.7);
+            pointer-events: none; /* Make text non-interactive */
+            transition: opacity 1s ease-out;
+            opacity: 1;
+        }
+        #instructions.hidden {
+            opacity: 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="instructions">
+        <h1>Fireworks Generator</h1>
+        <p>Click or tap anywhere to create a firework!</p>
+    </div>
+    <canvas id="fireworksCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+        const instructions = document.getElementById('instructions');
+
+        let canvasWidth, canvasHeight;
+        let fireworks = [], particles = [], stars = [], shootingStars = [];
+        let autoLaunchTimer;
+        let skyGradient;
+
+        // Set canvas dimensions and handle window resizing
+        function setCanvasSize() {
+            const dpr = window.devicePixelRatio || 1;
+            canvasWidth = window.innerWidth;
+            canvasHeight = window.innerHeight;
+
+            // Set the actual drawing surface size to match the device's resolution
+            canvas.width = canvasWidth * dpr;
+            canvas.height = canvasHeight * dpr;
+
+            // Set the display size of the canvas (what the user sees)
+            canvas.style.width = `${canvasWidth}px`;
+            canvas.style.height = `${canvasHeight}px`;
+
+            // Scale the context to ensure drawing operations match the high-res canvas
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            
+            createStars();
+            updateSky();
+        }
+
+        function random(min, max) {
+            return Math.random() * (max - min) + min;
+        }
+
+        // --- Sky and Stars ---
+
+        // Returns a color scheme based on the hour of the day
+        function getSkyStyle(hour) {
+            if (hour >= 5 && hour < 7) { // Dawn
+                return { gradStart: '#2a2a47', gradEnd: '#533655', gradMid: '#ff7e5f' };
+            } else if (hour >= 7 && hour < 17) { // Day (darkened for fireworks)
+                return { gradStart: '#004e92', gradEnd: '#000428', gradMid: '#243B55' };
+            } else if (hour >= 17 && hour < 19) { // Dusk
+                return { gradStart: '#363768', gradEnd: '#090a20', gradMid: '#c33764' };
+            } else { // Night
+                return { gradStart: '#0f0c29', gradEnd: '#000000', gradMid: '#24243e' };
+            }
+        }
+        
+        // Updates the sky gradient based on the current time
+        function updateSky() {
+            // Note: The user's provided time is 1:36 AM. This logic uses the viewer's current time.
+            const now = new Date();
+            const hour = now.getHours();
+            const { gradStart, gradEnd, gradMid } = getSkyStyle(hour);
+
+            skyGradient = ctx.createRadialGradient(canvasWidth / 2, canvasHeight, 0, canvasWidth / 2, canvasHeight, canvasHeight);
+            skyGradient.addColorStop(0, gradStart);
+            skyGradient.addColorStop(0.5, gradMid);
+            skyGradient.addColorStop(1, gradEnd);
+        }
+
+        class Star {
+            constructor() {
+                this.x = Math.random() * canvasWidth;
+                this.y = Math.random() * canvasHeight;
+                this.radius = Math.random() * 1.5;
+                this.alpha = random(0.5, 1);
+                this.dAlpha = random(-0.015, 0.015);
+                this.brightness = random(80, 100); // For subtle color variation
+            }
+            
+            update() {
+                this.alpha += this.dAlpha;
+                if (this.alpha <= 0.1 || this.alpha >= 1) {
+                    this.dAlpha *= -1;
+                }
+            }
+            
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = `hsla(50, 100%, ${this.brightness}%, ${this.alpha})`;
+                ctx.fill();
+            }
+        }
+
+        class ShootingStar {
+            constructor() {
+                this.x = random(0, canvasWidth);
+                this.y = random(0, canvasHeight * 0.4);
+                this.len = random(100, 200);
+                this.speed = random(5, 10);
+                this.angle = random(Math.PI * 0.2, Math.PI * 0.3); // Downward angle
+                this.alpha = 1;
+                this.decay = 0.02;
+            }
+
+            update(index) {
+                this.x += Math.cos(this.angle) * this.speed;
+                this.y += Math.sin(this.angle) * this.speed;
+                this.alpha -= this.decay;
+                if (this.alpha <= 0) {
+                    shootingStars.splice(index, 1);
+                }
+            }
+            
+            draw() {
+                const endX = this.x - Math.cos(this.angle) * this.len;
+                const endY = this.y - Math.sin(this.angle) * this.len;
+                const grad = ctx.createLinearGradient(this.x, this.y, endX, endY);
+                grad.addColorStop(0, `rgba(255, 255, 255, ${this.alpha})`);
+                grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(endX, endY);
+                ctx.strokeStyle = grad;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        function createStars() {
+            stars = [];
+            const starCount = Math.floor((canvasWidth * canvasHeight) / 1800);
+            for (let i = 0; i < starCount; i++) {
+                stars.push(new Star());
+            }
+        }
+
+        // --- Fireworks ---
+        class Firework {
+             constructor(startX, startY, endX, endY) {
+                this.x = startX; this.y = startY;
+                this.endX = endX; this.endY = endY;
+                
+                const angle = Math.atan2(endY - startY, endX - startX);
+                this.speed = 4; this.acceleration = 1.05;
+                this.velocityX = Math.cos(angle) * this.speed;
+                this.velocityY = Math.sin(angle) * this.speed;
+                
+                this.burstStyle = Math.floor(random(1, 5));
+                this.hue = random(0, 360);
+                this.brightness = random(50, 70);
+                this.trail = []; this.trailLength = 5;
+            }
+            update(index) {
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > this.trailLength) this.trail.shift();
+                this.speed *= this.acceleration;
+                this.x += this.velocityX * (this.speed / 4);
+                this.y += this.velocityY * (this.speed / 4);
+                
+                if (Math.hypot(this.x - this.endX, this.y - this.endY) < 10) {
+                    createParticles(this.endX, this.endY, this.hue, this.burstStyle);
+                    fireworks.splice(index, 1);
+                }
+            }
+            draw() {
+                ctx.beginPath();
+                if(this.trail.length > 0) ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                ctx.lineTo(this.x, this.y);
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = `hsl(${this.hue}, 100%, ${this.brightness}%)`;
+                ctx.stroke();
+            }
+        }
+        
+        class Particle {
+            constructor(x, y, hue, config = {}) {
+                this.x = x; this.y = y; this.hue = hue;
+                const angle = config.angle !== undefined ? config.angle : random(0, Math.PI * 2);
+                const speed = config.speed !== undefined ? config.speed : random(1, 10);
+                this.velocityX = Math.cos(angle) * speed;
+                this.velocityY = Math.sin(angle) * speed + (config.initialVy || 0);
+                this.gravity = config.gravity || 0.05;
+                this.friction = config.friction || 0.98;
+                this.alpha = 1; this.decay = config.decay || random(0.01, 0.03);
+                this.isExploder = config.isExploder || false;
+                this.brightness = random(50, 80);
+                this.trail = []; this.trailLength = 3;
+            }
+            update(index) {
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > this.trailLength) this.trail.shift();
+                this.velocityX *= this.friction; this.velocityY *= this.friction;
+                this.velocityY += this.gravity;
+                this.x += this.velocityX; this.y += this.velocityY;
+                this.alpha -= this.decay;
+                if (this.isExploder && this.alpha < 0.7) {
+                    for (let i = 0; i < 30; i++) {
+                        particles.push(new Particle(this.x, this.y, this.hue, { speed: random(1, 5), decay: random(0.03, 0.05) }));
+                    }
+                    particles.splice(index, 1);
+                }
+                if (this.alpha <= this.decay) particles.splice(index, 1);
+            }
+            draw() {
+                 ctx.beginPath();
+                 if (this.trail.length > 0) ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                 ctx.lineTo(this.x, this.y);
+                 ctx.lineWidth = 2;
+                 ctx.strokeStyle = `hsla(${this.hue}, 100%, ${this.brightness}%, ${this.alpha})`;
+                 ctx.stroke();
+            }
+        }
+        
+        function createParticles(x, y, hue, burstStyle) {
+            let config = {};
+            let count = 100;
+            switch (burstStyle) {
+                case 2: // Ring Burst
+                    count = 100;
+                    for (let i = 0; i < count; i++) {
+                        config = { angle: (i / count) * Math.PI * 2, speed: 6, decay: 0.02 };
+                        particles.push(new Particle(x, y, hue, config));
+                    } return;
+                case 3: // Weeping Willow
+                    count = 150;
+                    for (let i = 0; i < count; i++) {
+                        config = { speed: random(2, 5), gravity: 0.09, friction: 0.99, initialVy: -1 };
+                        particles.push(new Particle(x, y, hue, config));
+                    } return;
+                case 4: // Cluster Burst
+                    count = 12;
+                    for (let i = 0; i < count; i++) {
+                        config = { isExploder: true, decay: 0.04, speed: random(3, 7) };
+                        particles.push(new Particle(x, y, hue, config));
+                    } return;
+                default: // Standard Burst
+                    for (let i = 0; i < count; i++) particles.push(new Particle(x, y, hue));
+            }
+        }
+        
+        // --- Main Loop and Events ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Draw the dynamic sky background
+            ctx.fillStyle = skyGradient;
+            ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+            // Draw a semi-transparent overlay to create trails for fireworks
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+            
+            // Update and draw stars and shooting stars
+            stars.forEach(s => { s.update(); s.draw(); });
+            shootingStars.forEach((ss, i) => { ss.update(i); if (ss) ss.draw(); });
+
+            // Occasionally create a shooting star
+            if (Math.random() < 0.002) shootingStars.push(new ShootingStar());
+            
+            // Update and draw fireworks and particles
+            fireworks.forEach((f, i) => { f.update(i); if(f) f.draw(); });
+            particles.forEach((p, i) => { p.update(i); if(p) p.draw(); });
+        }
+
+        function launchFirework(e) {
+            const endX = e.clientX || e.touches[0].clientX;
+            const endY = e.clientY || e.touches[0].clientY;
+            fireworks.push(new Firework(canvasWidth / 2, canvasHeight, endX, endY));
+            if (!instructions.classList.contains('hidden')) {
+                instructions.classList.add('hidden');
+                clearInterval(autoLaunchTimer);
+            }
+        }
+
+        function autoLaunch() {
+            const endX = random(canvasWidth * 0.2, canvasWidth * 0.8);
+            const endY = random(canvasHeight * 0.1, canvasHeight * 0.5);
+            fireworks.push(new Firework(canvasWidth / 2, canvasHeight, endX, endY));
+        }
+
+        window.addEventListener('resize', setCanvasSize);
+        canvas.addEventListener('click', launchFirework);
+        canvas.addEventListener('touchstart', launchFirework);
+
+        setCanvasSize();
+        animate();
+        autoLaunchTimer = setInterval(autoLaunch, 2000);
+        setInterval(updateSky, 60000); // Update the sky gradient every minute
+    </script>
+</body>
+</html>
+
+
